@@ -3,7 +3,8 @@ use crate::{
     filesystem::{ClusterId, DirEntry, Handle},
     BlockDevice, Error, RawVolume, VolumeManager,
 };
-use embedded_io::{ErrorType, Read, Seek, SeekFrom, Write};
+use embedded_io_async::{ErrorType, Read, Seek, SeekFrom, Write};
+
 
 /// A handle for an open file on disk.
 ///
@@ -76,40 +77,40 @@ where
     /// Read from the file
     ///
     /// Returns how many bytes were read, or an error.
-    pub fn read(&self, buffer: &mut [u8]) -> Result<usize, crate::Error<D::Error>> {
-        self.volume_mgr.read(self.raw_file, buffer)
+    pub async fn read(&self, buffer: &mut [u8]) -> Result<usize, crate::Error<D::Error>> {
+        self.volume_mgr.read(self.raw_file, buffer).await
     }
 
     /// Write to the file
-    pub fn write(&self, buffer: &[u8]) -> Result<(), crate::Error<D::Error>> {
-        self.volume_mgr.write(self.raw_file, buffer)
+    pub async fn write(&self, buffer: &[u8]) -> Result<(), crate::Error<D::Error>> {
+        self.volume_mgr.write(self.raw_file, buffer).await
     }
 
     /// Check if a file is at End Of File.
-    pub fn is_eof(&self) -> bool {
+    pub async fn is_eof(&self) -> bool {
         self.volume_mgr
             .file_eof(self.raw_file)
             .expect("Corrupt file ID")
     }
 
     /// Seek a file with an offset from the current position.
-    pub fn seek_from_current(&self, offset: i32) -> Result<(), crate::Error<D::Error>> {
+    pub async fn seek_from_current(&self, offset: i32) -> Result<(), crate::Error<D::Error>> {
         self.volume_mgr
             .file_seek_from_current(self.raw_file, offset)
     }
 
     /// Seek a file with an offset from the start of the file.
-    pub fn seek_from_start(&self, offset: u32) -> Result<(), crate::Error<D::Error>> {
+    pub async fn seek_from_start(&self, offset: u32) -> Result<(), crate::Error<D::Error>> {
         self.volume_mgr.file_seek_from_start(self.raw_file, offset)
     }
 
     /// Seek a file with an offset back from the end of the file.
-    pub fn seek_from_end(&self, offset: u32) -> Result<(), crate::Error<D::Error>> {
+    pub async fn seek_from_end(&self, offset: u32) -> Result<(), crate::Error<D::Error>> {
         self.volume_mgr.file_seek_from_end(self.raw_file, offset)
     }
 
     /// Get the length of a file
-    pub fn length(&self) -> u32 {
+    pub async fn length(&self) -> u32 {
         self.volume_mgr
             .file_length(self.raw_file)
             .expect("Corrupt file ID")
@@ -130,31 +131,32 @@ where
     }
 
     /// Flush any written data by updating the directory entry.
-    pub fn flush(&self) -> Result<(), Error<D::Error>> {
-        self.volume_mgr.flush_file(self.raw_file)
+    pub async fn flush(&self) -> Result<(), Error<D::Error>> {
+        self.volume_mgr.flush_file(self.raw_file).await
     }
 
     /// Consume the `File` handle and close it. The behavior of this is similar
     /// to using [`core::mem::drop`] or letting the `File` go out of scope,
     /// except this lets the user handle any errors that may occur in the process,
     /// whereas when using drop, any errors will be discarded silently.
-    pub fn close(self) -> Result<(), Error<D::Error>> {
-        let result = self.volume_mgr.close_file(self.raw_file);
-        core::mem::forget(self);
-        result
+    pub async fn close(self) -> Result<(), Error<D::Error>> {
+        self.volume_mgr.close_file(self.raw_file).await
     }
 }
 
-impl<'a, D, T, const MAX_DIRS: usize, const MAX_FILES: usize, const MAX_VOLUMES: usize> Drop
-    for File<'a, D, T, MAX_DIRS, MAX_FILES, MAX_VOLUMES>
-where
-    D: crate::BlockDevice,
-    T: crate::TimeSource,
-{
-    fn drop(&mut self) {
-        _ = self.volume_mgr.close_file(self.raw_file);
-    }
-}
+// NOTE - We are not able to do non-async closing of the file, so we cannot drop automatically!
+// impl<'a, D, T, const MAX_DIRS: usize, const MAX_FILES: usize, const MAX_VOLUMES: usize> Drop
+//     for File<'a, D, T, MAX_DIRS, MAX_FILES, MAX_VOLUMES>
+// where
+//     D: crate::BlockDevice,
+//     T: crate::TimeSource,
+// {
+//     fn drop(&mut self) {
+//         self.volume_mgr
+//             .close_file(self.raw_file)
+//             .expect("Failed to close file");
+//     }
+// }
 
 impl<'a, D, T, const MAX_DIRS: usize, const MAX_FILES: usize, const MAX_VOLUMES: usize>
     core::fmt::Debug for File<'a, D, T, MAX_DIRS, MAX_FILES, MAX_VOLUMES>
@@ -186,11 +188,11 @@ impl<
         const MAX_VOLUMES: usize,
     > Read for File<'_, D, T, MAX_DIRS, MAX_FILES, MAX_VOLUMES>
 {
-    fn read(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
+    async fn read(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
         if buf.is_empty() {
             Ok(0)
         } else {
-            File::read(self, buf)
+            File::read(self, buf).await
         }
     }
 }
@@ -203,17 +205,17 @@ impl<
         const MAX_VOLUMES: usize,
     > Write for File<'_, D, T, MAX_DIRS, MAX_FILES, MAX_VOLUMES>
 {
-    fn write(&mut self, buf: &[u8]) -> Result<usize, Self::Error> {
+    async fn write(&mut self, buf: &[u8]) -> Result<usize, Self::Error> {
         if buf.is_empty() {
             Ok(0)
         } else {
-            File::write(self, buf)?;
+            File::write(self, buf).await?;
             Ok(buf.len())
         }
     }
 
-    fn flush(&mut self) -> Result<(), Self::Error> {
-        Self::flush(self)
+    async fn flush(&mut self) -> Result<(), Self::Error> {
+        Self::flush(self).await
     }
 }
 
@@ -225,16 +227,16 @@ impl<
         const MAX_VOLUMES: usize,
     > Seek for File<'_, D, T, MAX_DIRS, MAX_FILES, MAX_VOLUMES>
 {
-    fn seek(&mut self, pos: SeekFrom) -> Result<u64, Self::Error> {
+    async  fn seek(&mut self, pos: SeekFrom) -> Result<u64, Self::Error> {
         match pos {
             SeekFrom::Start(offset) => {
-                self.seek_from_start(offset.try_into().map_err(|_| Error::InvalidOffset)?)?
+                self.seek_from_start(offset.try_into().map_err(|_| Error::InvalidOffset)?).await?
             }
             SeekFrom::End(offset) => {
-                self.seek_from_end((-offset).try_into().map_err(|_| Error::InvalidOffset)?)?
+                self.seek_from_end((-offset).try_into().map_err(|_| Error::InvalidOffset)?).await?
             }
             SeekFrom::Current(offset) => {
-                self.seek_from_current(offset.try_into().map_err(|_| Error::InvalidOffset)?)?
+                self.seek_from_current(offset.try_into().map_err(|_| Error::InvalidOffset)?).await?
             }
         }
         Ok(self.offset().into())

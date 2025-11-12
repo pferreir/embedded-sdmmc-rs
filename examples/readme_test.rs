@@ -74,8 +74,8 @@ impl embedded_hal::digital::OutputPin for FakeCs {
 #[derive(Clone, Copy)]
 struct FakeDelayer();
 
-impl embedded_hal::delay::DelayNs for FakeDelayer {
-    fn delay_ns(&mut self, ns: u32) {
+impl embedded_hal_async::delay::DelayNs for FakeDelayer {
+    async fn delay_ns(&mut self, ns: u32) {
         std::thread::sleep(std::time::Duration::from_nanos(u64::from(ns)));
     }
 }

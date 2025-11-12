@@ -19,19 +19,19 @@
 //! ```rust
 //! use embedded_sdmmc::{Error, Mode, SdCard, SdCardError, TimeSource, VolumeIdx, VolumeManager};
 //!
-//! fn example<S, D, T>(spi: S, delay: D, ts: T) -> Result<(), Error<SdCardError>>
+//! async fn example<S, D, T>(spi: S, delay: D, ts: T) -> Result<(), Error<SdCardError>>
 //! where
-//!     S: embedded_hal::spi::SpiDevice,
-//!     D: embedded_hal::delay::DelayNs,
+//!     S: embedded_hal_async::spi::SpiDevice,
+//!     D: embedded_hal_async::delay::DelayNs,
 //!     T: TimeSource,
 //! {
 //!     let sdcard = SdCard::new(spi, delay);
 //!     println!("Card size is {} bytes", sdcard.num_bytes()?);
 //!     let volume_mgr = VolumeManager::new(sdcard, ts);
-//!     let volume0 = volume_mgr.open_volume(VolumeIdx(0))?;
+//!     let volume0 = volume_mgr.open_volume(VolumeIdx(0)).await?;
 //!     println!("Volume 0: {:?}", volume0);
-//!     let root_dir = volume0.open_root_dir()?;
-//!     let mut my_file = root_dir.open_file_in_dir("MY_FILE.TXT", Mode::ReadOnly)?;
+//!     let root_dir = volume0.open_root_dir().await?;
+//!     let mut my_file = root_dir.open_file_in_dir("MY_FILE.TXT", Mode::ReadOnly).await?;
 //!     while !my_file.is_eof() {
 //!         let mut buffer = [0u8; 32];
 //!         let num_read = my_file.read(&mut buffer)?;
@@ -94,8 +94,8 @@ pub mod fat;
 pub mod filesystem;
 pub mod sdcard;
 
-use core::fmt::Debug;
-use embedded_io::ErrorKind;
+use core::fmt::{Debug, Display};
+use embedded_io_async::ErrorKind;
 use filesystem::Handle;
 
 #[doc(inline)]
@@ -163,7 +163,7 @@ macro_rules! warn {
 #[derive(Debug, Clone)]
 pub enum Error<E>
 where
-    E: core::fmt::Debug,
+    E: core::fmt::Debug + Display,
 {
     /// The underlying block device threw an error.
     DeviceError(E),
@@ -230,7 +230,9 @@ where
     LockError,
 }
 
-impl<E: Debug> embedded_io::Error for Error<E> {
+impl<E: Debug + Display> core::error::Error for Error<E> {}
+
+impl<E: Debug + Display> embedded_io_async::Error for Error<E> {
     fn kind(&self) -> ErrorKind {
         match self {
             Error::DeviceError(_)
@@ -267,7 +269,7 @@ impl<E: Debug> embedded_io::Error for Error<E> {
 
 impl<E> From<E> for Error<E>
 where
-    E: core::fmt::Debug,
+    E: core::fmt::Debug + Display,
 {
     fn from(value: E) -> Error<E> {
         Error::DeviceError(value)
@@ -409,8 +411,8 @@ where
     /// to using [`core::mem::drop`] or letting the `Volume` go out of scope,
     /// except this lets the user handle any errors that may occur in the process,
     /// whereas when using drop, any errors will be discarded silently.
-    pub fn close(self) -> Result<(), Error<D::Error>> {
-        let result = self.volume_mgr.close_volume(self.raw_volume);
+    pub async fn close(self) -> Result<(), Error<D::Error>> {
+        let result = self.volume_mgr.close_volume(self.raw_volume).await;
         core::mem::forget(self);
         result
     }

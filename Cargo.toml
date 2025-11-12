@@ -17,17 +17,18 @@ rust-version = "1.86"
 byteorder = {version = "1", default-features = false}
 defmt = {version = "1.0.1", optional = true}
 embedded-hal = "1.0.0"
-embedded-io = "0.6.1"
+embedded-hal-async = "^1.0"
+embedded-io-async = "^0.7"
 heapless = "0.9.1"
 log = {version = "0.4", default-features = false, optional = true}
 
 [dev-dependencies]
-chrono = "0.4"
-embedded-hal-bus = "0.3.0"
-env_logger = "0.11.8"
-flate2 = "1.0"
-hex-literal = "1.0.0"
-sha2 = "0.10"
+chrono = "^0.4"
+env_logger = "^0.11"
+flate2 = "^1.1"
+hex-literal = "^1.1"
+sha2 = "^0.10"
+tokio = { version = "1", features = ["full"] }
 
 [features]
 default = ["log"]
