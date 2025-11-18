@@ -242,9 +242,9 @@ impl Context {
     }
 
     /// Print a directory listing
-    fn dir(&self, path: &Path) -> Result<(), Error> {
+    async fn dir(&self, path: &Path) -> Result<(), Error> {
         println!("Directory listing of {:?}", path);
-        let dir = self.resolve_existing_directory(path)?;
+        let dir = self.resolve_existing_directory(path).await?;
         let mut storage = [0u8; 128];
         let mut lfn_buffer = LfnBuffer::new(&mut storage);
         dir.iterate_dir_lfn(&mut lfn_buffer, |entry, lfn| {
@@ -264,22 +264,22 @@ impl Context {
                     println!();
                 }
             }
-        })?;
+        }).await?;
         Ok(())
     }
 
     /// Print a recursive directory listing for the given path
-    fn tree(&self, path: &Path) -> Result<(), Error> {
+    async fn tree(&self, path: &Path) -> Result<(), Error> {
         println!("Directory listing of {:?}", path);
-        let dir = self.resolve_existing_directory(path)?;
+        let dir = self.resolve_existing_directory(path).await?;
         // tree_dir will close this directory, always
-        Self::tree_dir(dir)
+        Self::tree_dir(dir).await
     }
 
     /// Print a recursive directory listing for the given open directory.
     ///
     /// Will close the given directory.
-    fn tree_dir(dir: Directory) -> Result<(), Error> {
+    async fn tree_dir(dir: Directory<'_>) -> Result<(), Error> {
         let mut children = Vec::new();
         dir.iterate_dir(|entry| {
             println!(
@@ -290,13 +290,13 @@ impl Context {
                 && entry.name != ShortFileName::this_dir()
                 && entry.name != ShortFileName::parent_dir()
             {
-                children.push(entry.name.clone());
+                children.push(entry.name);
             }
-        })?;
+        }).await?;
         for child in children {
             println!("Entering {}", child);
-            let child_dir = dir.open_dir(&child)?;
-            Self::tree_dir(child_dir)?;
+            let child_dir = dir.open_dir(&child).await?;
+            Box::pin(Self::tree_dir(child_dir)).await?;
             println!("Returning from {}", child);
         }
         Ok(())
@@ -309,10 +309,10 @@ impl Context {
     ///   sub-folder, starting from the current directory on the current volume
     /// * An absolute path like `B:/FOO` changes the CWD on Volume 1 to path
     ///   `/FOO`
-    fn cd(&self, full_path: &Path) -> Result<(), Error> {
+    async fn cd(&self, full_path: &Path) -> Result<(), Error> {
         let volume_idx = self.resolve_volume(full_path)?;
-        let (mut d, fragment) = self.resolve_filename(full_path)?;
-        d.change_dir(fragment)?;
+        let (mut d, fragment) = self.resolve_filename(full_path).await?;
+        d.change_dir(fragment).await?;
         let Some(s) = &mut self.volumes.borrow_mut()[volume_idx] else {
             return Err(Error::NoSuchVolume);
         };
@@ -336,13 +336,13 @@ impl Context {
     }
 
     /// print a text file
-    fn cat(&self, filename: &Path) -> Result<(), Error> {
-        let (dir, filename) = self.resolve_filename(filename)?;
-        let f = dir.open_file_in_dir(filename, Mode::ReadOnly)?;
+    async fn cat(&self, filename: &Path) -> Result<(), Error> {
+        let (dir, filename) = self.resolve_filename(filename).await?;
+        let f = dir.open_file_in_dir(filename, Mode::ReadOnly).await?;
         let mut data = Vec::new();
         while !f.is_eof() {
             let mut buffer = vec![0u8; 65536];
-            let n = f.read(&mut buffer)?;
+            let n = f.read(&mut buffer).await?;
             // read n bytes
             data.extend_from_slice(&buffer[0..n]);
             println!("Read {} bytes, making {} total", n, data.len());
@@ -356,13 +356,13 @@ impl Context {
     }
 
     /// print a binary file
-    fn hexdump(&self, filename: &Path) -> Result<(), Error> {
-        let (dir, filename) = self.resolve_filename(filename)?;
-        let f = dir.open_file_in_dir(filename, Mode::ReadOnly)?;
+    async fn hexdump(&self, filename: &Path) -> Result<(), Error> {
+        let (dir, filename) = self.resolve_filename(filename).await?;
+        let f = dir.open_file_in_dir(filename, Mode::ReadOnly).await?;
         let mut data = Vec::new();
         while !f.is_eof() {
             let mut buffer = vec![0u8; 65536];
-            let n = f.read(&mut buffer)?;
+            let n = f.read(&mut buffer).await?;
             // read n bytes
             data.extend_from_slice(&buffer[0..n]);
             println!("Read {} bytes, making {} total", n, data.len());
@@ -392,12 +392,12 @@ impl Context {
     }
 
     /// create a directory
-    fn mkdir(&self, dir_name: &Path) -> Result<(), Error> {
-        let (dir, filename) = self.resolve_filename(dir_name)?;
-        dir.make_dir_in_dir(filename)
+    async fn mkdir(&self, dir_name: &Path) -> Result<(), Error> {
+        let (dir, filename) = self.resolve_filename(dir_name).await?;
+        dir.make_dir_in_dir(filename).await
     }
 
-    fn process_line(&mut self, line: &str) -> Result<(), Error> {
+    async fn process_line(&mut self, line: &str) -> Result<(), Error> {
         if line == "help" {
             self.help()?;
         } else if line == "A:" || line == "a:" {
@@ -409,23 +409,23 @@ impl Context {
         } else if line == "D:" || line == "d:" {
             self.current_volume = 3;
         } else if line == "dir" {
-            self.dir(Path::new("."))?;
+            self.dir(Path::new(".")).await?;
         } else if let Some(path) = line.strip_prefix("dir ") {
-            self.dir(Path::new(path.trim()))?;
+            self.dir(Path::new(path.trim())).await?;
         } else if line == "tree" {
-            self.tree(Path::new("."))?;
+            self.tree(Path::new(".")).await?;
         } else if let Some(path) = line.strip_prefix("tree ") {
-            self.tree(Path::new(path.trim()))?;
+            self.tree(Path::new(path.trim())).await?;
         } else if line == "stat" {
             self.stat()?;
         } else if let Some(path) = line.strip_prefix("cd ") {
-            self.cd(Path::new(path.trim()))?;
+            self.cd(Path::new(path.trim())).await?;
         } else if let Some(path) = line.strip_prefix("cat ") {
-            self.cat(Path::new(path.trim()))?;
+            self.cat(Path::new(path.trim())).await?;
         } else if let Some(path) = line.strip_prefix("hexdump ") {
-            self.hexdump(Path::new(path.trim()))?;
+            self.hexdump(Path::new(path.trim())).await?;
         } else if let Some(path) = line.strip_prefix("mkdir ") {
-            self.mkdir(Path::new(path.trim()))?;
+            self.mkdir(Path::new(path.trim())).await?;
         } else {
             println!("Unknown command {line:?} - try 'help' for help");
         }
@@ -441,9 +441,9 @@ impl Context {
     /// * Relative names, like `../SOMEDIR` or `./SOMEDIR`, traverse
     ///   starting at the current volume and directory.
     /// * Absolute, like `B:/SOMEDIR/OTHERDIR` start at the given volume.
-    fn resolve_existing_directory<'a>(&'a self, full_path: &Path) -> Result<Directory<'a>, Error> {
-        let (mut dir, fragment) = self.resolve_filename(full_path)?;
-        dir.change_dir(fragment)?;
+    async fn resolve_existing_directory<'a>(&'a self, full_path: &Path) -> Result<Directory<'a>, Error> {
+        let (mut dir, fragment) = self.resolve_filename(full_path).await?;
+        dir.change_dir(fragment).await?;
         Ok(dir)
     }
 
@@ -469,28 +469,32 @@ impl Context {
     /// * Relative names, like `../SOMEDIR/SOMEFILE` or `./SOMEDIR/SOMEFILE`, traverse
     ///   starting at the current volume and directory.
     /// * Absolute, like `B:/SOMEDIR/SOMEFILE` start at the given volume.
-    fn resolve_filename<'a, 'path>(
+    async fn resolve_filename<'a, 'path>(
         &'a self,
         full_path: &'path Path,
     ) -> Result<(Directory<'a>, &'path str), Error> {
         let volume_idx = self.resolve_volume(full_path)?;
-        let Some(s) = &self.volumes.borrow()[volume_idx] else {
+        let vols = self.volumes.borrow();
+        let Some(s) = &vols[volume_idx] else {
             return Err(Error::NoSuchVolume);
         };
         let mut work_dir = if full_path.is_absolute() {
             // relative to root
-            self.volume_mgr
+            let wd = self.volume_mgr
                 .open_root_dir(s.volume)?
-                .to_directory(&self.volume_mgr)
+                .to_directory(&self.volume_mgr);
+            drop(vols);
+            wd
         } else {
             // relative to CWD
-            self.volume_mgr
-                .open_dir(s.directory, ".")?
-                .to_directory(&self.volume_mgr)
+            let f = self.volume_mgr
+                .open_dir(s.directory, ".");
+            drop(vols);
+            f.await?.to_directory(&self.volume_mgr)
         };
 
         for fragment in full_path.iterate_dirs() {
-            work_dir.change_dir(fragment)?;
+            work_dir.change_dir(fragment).await?;
         }
         Ok((work_dir, full_path.basename().unwrap_or(".")))
     }
@@ -505,10 +509,8 @@ impl Context {
             _ => panic!("Invalid volume ID"),
         }
     }
-}
 
-impl Drop for Context {
-    fn drop(&mut self) {
+    async fn destroy(&mut self) {
         for v in self.volumes.borrow_mut().iter_mut() {
             if let Some(v) = v {
                 println!("Closing directory {:?}", v.directory);
@@ -518,6 +520,7 @@ impl Drop for Context {
                 println!("Closing volume {:?}", v.volume);
                 self.volume_mgr
                     .close_volume(v.volume)
+                    .await
                     .expect("Closing volume");
             }
             *v = None;
@@ -525,7 +528,8 @@ impl Drop for Context {
     }
 }
 
-fn main() -> Result<(), Error> {
+#[tokio::main]
+async fn main() -> Result<(), Error> {
     env_logger::init();
     let mut args = std::env::args().skip(1);
     let filename = args.next().unwrap_or_else(|| "/dev/mmcblk0".into());
@@ -542,12 +546,12 @@ fn main() -> Result<(), Error> {
 
     let mut current_volume = None;
     for volume_no in 0..4 {
-        match ctx.volume_mgr.open_raw_volume(VolumeIdx(volume_no)) {
+        match ctx.volume_mgr.open_raw_volume(VolumeIdx(volume_no)).await {
             Ok(volume) => {
                 println!(
                     "Volume # {}: found, label: {:?}",
                     Context::volume_to_letter(volume_no),
-                    ctx.volume_mgr.get_root_volume_label(volume)?
+                    ctx.volume_mgr.get_root_volume_label(volume).await?
                 );
                 match ctx.volume_mgr.open_root_dir(volume) {
                     Ok(root_dir) => {
@@ -562,7 +566,7 @@ fn main() -> Result<(), Error> {
                     }
                     Err(e) => {
                         println!("Failed to open root directory: {e:?}");
-                        ctx.volume_mgr.close_volume(volume).expect("close volume");
+                        ctx.volume_mgr.close_volume(volume).await.expect("close volume");
                     }
                 }
             }
@@ -579,6 +583,7 @@ fn main() -> Result<(), Error> {
         }
         None => {
             println!("No volumes found in file. Sorry.");
+            ctx.destroy().await;
             return Ok(());
         }
     };
@@ -593,12 +598,13 @@ fn main() -> Result<(), Error> {
         let line = line.trim();
         if line == "quit" {
             break;
-        } else if let Err(e) = ctx.process_line(line) {
+        } else if let Err(e) = ctx.process_line(line).await {
             println!("Error: {:?}", e);
         }
     }
 
     println!("Bye!");
+    ctx.destroy().await;
     Ok(())
 }
 

@@ -87,7 +87,7 @@ where
     }
 
     /// Check if a file is at End Of File.
-    pub async fn is_eof(&self) -> bool {
+    pub fn is_eof(&self) -> bool {
         self.volume_mgr
             .file_eof(self.raw_file)
             .expect("Corrupt file ID")

@@ -41,7 +41,8 @@ type Error = embedded_sdmmc::Error<std::io::Error>;
 type Directory<'a> = embedded_sdmmc::Directory<'a, LinuxBlockDevice, Clock, 8, 4, 4>;
 type VolumeManager = embedded_sdmmc::VolumeManager<LinuxBlockDevice, Clock, 8, 4, 4>;
 
-fn main() -> Result<(), Error> {
+#[tokio::main]
+async fn main() -> Result<(), Error> {
     env_logger::init();
     let mut args = std::env::args().skip(1);
     let filename = args.next().unwrap_or_else(|| "/dev/mmcblk0".into());
@@ -49,16 +50,16 @@ fn main() -> Result<(), Error> {
 
     let lbd = LinuxBlockDevice::new(filename, print_blocks).map_err(Error::DeviceError)?;
     let volume_mgr: VolumeManager = VolumeManager::new_with_limits(lbd, Clock, 0xAA00_0000);
-    let volume = volume_mgr.open_volume(VolumeIdx(0))?;
+    let volume = volume_mgr.open_volume(VolumeIdx(0)).await?;
     let root_dir = volume.open_root_dir()?;
-    list_dir(root_dir, "/")?;
+    list_dir(root_dir, "/").await?;
     Ok(())
 }
 
 /// Recursively print a directory listing for the open directory given.
 ///
 /// The path is for display purposes only.
-fn list_dir(directory: Directory<'_>, path: &str) -> Result<(), Error> {
+async fn list_dir(directory: Directory<'_>, path: &str) -> Result<(), Error> {
     println!("Listing {}", path);
     let mut children = Vec::new();
     directory.iterate_dir(|entry| {
@@ -77,17 +78,17 @@ fn list_dir(directory: Directory<'_>, path: &str) -> Result<(), Error> {
             && entry.name != ShortFileName::parent_dir()
             && entry.name != ShortFileName::this_dir()
         {
-            children.push(entry.name.clone());
+            children.push(entry.name);
         }
-    })?;
+    }).await?;
     for child_name in children {
-        let child_dir = directory.open_dir(&child_name)?;
+        let child_dir = directory.open_dir(&child_name).await?;
         let child_path = if path == "/" {
             format!("/{}", child_name)
         } else {
             format!("{}/{}", path, child_name)
         };
-        list_dir(child_dir, &child_path)?;
+        Box::pin(list_dir(child_dir, &child_path)).await?;
     }
     Ok(())
 }

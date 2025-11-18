@@ -103,6 +103,16 @@ where
         result
     }
 
+    /// Temporarily get access to the underlying block device (async version).
+    pub async fn device_async<R, F>(&self, f: F) -> R
+    where
+        F: async FnOnce(&mut D) -> R,
+    {
+        let mut data = self.data.borrow_mut();
+        let result = f(data.block_cache.block_device()).await;
+        result
+    }
+
     /// Get a volume (or partition) based on entries in the Master Boot Record.
     ///
     /// We do not support GUID Partition Table disks. Nor do we support any
@@ -1246,6 +1256,8 @@ mod tests {
     use crate::filesystem::Handle;
     use crate::Timestamp;
 
+    use tokio::runtime::Handle as RTHandle;
+
     struct DummyBlockDevice;
 
     struct Clock;
@@ -1484,7 +1496,7 @@ mod tests {
 
     #[test]
     fn partition0() {
-        tokio_test::block_on(async {
+        RTHandle::current().block_on(async {
             let c: VolumeManager<DummyBlockDevice, Clock, 2, 2> =
             VolumeManager::new_with_limits(DummyBlockDevice, Clock, 0xAA00_0000);
 

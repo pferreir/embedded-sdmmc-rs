@@ -113,7 +113,8 @@ impl From<SdCardError> for MyError {
     }
 }
 
-fn main() -> Result<(), MyError> {
+#[tokio::main]
+async fn main() -> Result<(), MyError> {
     // BEGIN Fake stuff that will be replaced with real peripherals
     let spi_bus = RefCell::new(FakeSpiBus());
     let delay = FakeDelayer();
@@ -137,11 +138,11 @@ fn main() -> Result<(), MyError> {
     let root_dir = volume0.open_root_dir()?;
     // Open a file called "MY_FILE.TXT" in the root directory
     // This mutably borrows the directory.
-    let my_file = root_dir.open_file_in_dir("MY_FILE.TXT", Mode::ReadOnly)?;
+    let my_file = root_dir.open_file_in_dir("MY_FILE.TXT", Mode::ReadOnly).await?;
     // Print the contents of the file, assuming it's in ISO-8859-1 encoding
     while !my_file.is_eof() {
         let mut buffer = [0u8; 32];
-        let num_read = my_file.read(&mut buffer)?;
+        let num_read = my_file.read(&mut buffer).await?;
         for b in &buffer[0..num_read] {
             print!("{}", *b as char);
         }

@@ -25,7 +25,8 @@ use embedded_sdmmc::{Error, Mode, VolumeIdx};
 
 type VolumeManager = embedded_sdmmc::VolumeManager<LinuxBlockDevice, Clock, 8, 4, 4>;
 
-fn main() -> Result<(), Error<std::io::Error>> {
+#[tokio::main]
+async fn main() -> Result<(), Error<std::io::Error>> {
     env_logger::init();
     let mut args = std::env::args().skip(1);
     let filename = args.next().unwrap_or_else(|| "/dev/mmcblk0".into());
@@ -43,11 +44,12 @@ fn main() -> Result<(), Error<std::io::Error>> {
         println!("opening file {file_name} for writing");
         let file = root_dir
             .open_file_in_dir(file_name.as_str(), Mode::ReadWriteCreateOrTruncate)
+            .await
             .unwrap();
         let buf = b"hello world, from rust";
         println!("writing to file");
-        file.write(&buf[..]).unwrap();
+        file.write(&buf[..]).await.unwrap();
         println!("closing file");
-        drop(file);
+        file.close().await?;
     }
 }

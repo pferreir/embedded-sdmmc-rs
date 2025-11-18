@@ -76,6 +76,8 @@
 #![cfg_attr(not(test), no_std)]
 #![deny(missing_docs)]
 
+#![feature(async_trait_bounds)]
+
 // ****************************************************************************
 //
 // Imports
